@@ -42,10 +42,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Python & Pillow
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
@@ -54,21 +54,13 @@ jobs:
 
       - name: Clone Upstream Sources & Apply Rebrand + Icons
         shell: bash
-        run: |
-          set -e
-          mkdir -p build
-          git clone --depth 1 https://github.com/clash-verge-rev/clash-verge-rev.git build/app
-          mkdir -p build/app/vendor
-          git clone --depth 1 -b Meta https://github.com/MetaCubeX/mihomo.git build/app/vendor/mihomo
-          git clone --depth 1 https://github.com/clash-verge-rev/clash-verge-service-ipc.git build/app/vendor/clash-verge-service-ipc
-          rm -rf build/app/vendor/mihomo/.git build/app/vendor/clash-verge-service-ipc/.git
-          python scripts/apply_rebrand.py build/app
-          python scripts/build_icons.py build/app
+        run: bash scripts/prepare.sh
 
       - name: Setup Go (for custom traffic-monitor-core)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
-          go-version: 'stable'
+          go-version: '1.26.3'
+          cache-dependency-path: build/app/vendor/mihomo/go.sum
 
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@master
@@ -94,7 +86,7 @@ jobs:
           run_install: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '26.15.0'
 
@@ -108,10 +100,25 @@ jobs:
         working-directory: build/app
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'
-        run: pnpm run build -- --target ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -eo pipefail
+          if ! pnpm exec tauri build --target "${{ matrix.target }}" 2>&1 | tee tauri-build.log; then
+            # Surface compiler and bundler errors in the job annotations too.
+            grep -iE '^(error|failed to)|^ +error ' tauri-build.log | tail -8 | while IFS= read -r line; do
+              echo "::error::${line//%/%25}"
+            done
+            exit 1
+          fi
+          bundle="target/${{ matrix.target }}/release/bundle"
+          case "${{ runner.os }}" in
+            Linux) ls "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm ;;
+            macOS) ls "$bundle"/dmg/*.dmg ;;
+            Windows) ls "$bundle"/nsis/*-setup.exe ;;
+          esac
 
       - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact_name }}
           path: |

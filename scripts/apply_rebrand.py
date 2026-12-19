@@ -168,14 +168,14 @@ def rebrand_app(repo: Path):
     p = repo / "src-tauri/tauri.linux.conf.json"
     cfg = json.loads(p.read_text(encoding="utf-8"))
     cfg["identifier"] = "com.trafficmonitor.app"
-    cfg["bundle"]["linux"]["deb"]["desktopTemplate"] = "./packages/linux/traffic-monitor.desktop"
-    cfg["bundle"]["linux"]["deb"]["provides"] = ["traffic-monitor"]
-    cfg["bundle"]["linux"]["deb"]["conflicts"] = ["traffic-monitor"]
-    cfg["bundle"]["linux"]["deb"]["replaces"] = ["traffic-monitor"]
-    cfg["bundle"]["linux"]["rpm"]["desktopTemplate"] = "./packages/linux/traffic-monitor.desktop"
-    cfg["bundle"]["linux"]["rpm"]["provides"] = ["traffic-monitor"]
-    cfg["bundle"]["linux"]["rpm"]["conflicts"] = ["traffic-monitor"]
-    cfg["bundle"]["linux"]["rpm"]["obsoletes"] = ["traffic-monitor"]
+    # RPM and Debian require an ASCII package name. Keep the desktop label localized.
+    cfg["productName"] = "traffic-monitor"
+    for fmt in ("deb", "rpm"):
+        package = cfg["bundle"]["linux"][fmt]
+        package["desktopTemplate"] = "./packages/linux/traffic-monitor.desktop"
+        # Upstream migration rules must not make the package conflict with itself.
+        for key in ("provides", "conflicts", "replaces", "obsoletes"):
+            package.pop(key, None)
     cfg["bundle"]["externalBin"] = [
         "./sidecar/traffic-monitor-service",
         "./sidecar/traffic-monitor-service-install",
@@ -216,7 +216,9 @@ def rebrand_app(repo: Path):
     desktop_dst = repo / "src-tauri/packages/linux/traffic-monitor.desktop"
     if desktop_src.exists():
         desktop_dst.write_text(
-            desktop_src.read_text(encoding="utf-8").replace("x-scheme-handler/clash;", "x-scheme-handler/traffic-monitor;"),
+            desktop_src.read_text(encoding="utf-8")
+            .replace("x-scheme-handler/clash;", "x-scheme-handler/traffic-monitor;")
+            .replace("Name={{{name}}}", "Name=流量监控"),
             encoding="utf-8",
         )
         desktop_src.unlink()
@@ -235,6 +237,7 @@ def rebrand_app(repo: Path):
     replace_exact(repo / "src-tauri/packages/windows/installer.nsi", [
         ("clash_verge_service", "traffic_monitor_service"),
         ("clash-verge-service.exe", "traffic-monitor-service.exe"),
+        ("clash-verge-service-install.exe", "traffic-monitor-service-install.exe"),
         ("verge-mihomo-alpha.exe", "traffic-monitor-core-alpha.exe"),
         ("verge-mihomo.exe", "traffic-monitor-core.exe"),
         ("clash-meta-alpha.exe", "traffic-monitor-core-alpha.exe"),
@@ -281,7 +284,7 @@ async function buildLocalCore(binInfo) {
   log_info(`Building local core ${targetFile} (GOOS=${goos} GOARCH=${goarch})...`)
   execFileSync(
     'go',
-    ['build', '-tags', 'with_gvisor', '-trimpath', '-ldflags', ldflags, '-o', sidecarPath, '.'],
+    ['build', '-buildvcs=false', '-tags', 'with_gvisor', '-trimpath', '-ldflags', ldflags, '-o', sidecarPath, '.'],
     {
       cwd: vendorCoreDir,
       stdio: 'inherit',
