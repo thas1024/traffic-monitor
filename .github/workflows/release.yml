@@ -1,6 +1,7 @@
 name: Build & Release Traffic Monitor
 
 on:
+  public:
   workflow_dispatch:
   push:
     branches:
@@ -18,28 +19,11 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            artifact_name: traffic-monitor-macos-arm64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            artifact_name: traffic-monitor-macos-x64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact_name: traffic-monitor-windows-x64
-          - os: windows-latest
-            target: aarch64-pc-windows-msvc
-            artifact_name: traffic-monitor-windows-arm64
-          - os: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            artifact_name: traffic-monitor-linux-x64
-
-    runs-on: ${{ matrix.os }}
+    name: Build macOS ARM64
+    if: github.event.repository.private == false
+    runs-on: macos-latest
+    env:
+      TARGET: aarch64-apple-darwin
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v6
@@ -66,18 +50,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: '1.100.1'
-          targets: ${{ matrix.target }}
-
-      - name: Install Linux Dependencies
-        if: matrix.os == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libxslt1.1 \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf
+          targets: ${{ env.TARGET }}
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -94,7 +67,7 @@ jobs:
         working-directory: build/app
         run: |
           pnpm install --frozen-lockfile
-          pnpm run prebuild ${{ matrix.target }}
+          pnpm run prebuild ${{ env.TARGET }}
 
       - name: Build Tauri Installers
         working-directory: build/app
@@ -103,29 +76,22 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          if ! pnpm exec tauri build --target "${{ matrix.target }}" 2>&1 | tee tauri-build.log; then
+          if ! pnpm exec tauri build --target "${{ env.TARGET }}" 2>&1 | tee tauri-build.log; then
             # Surface compiler and bundler errors in the job annotations too.
             grep -iE '^(error|failed to)|^ +error ' tauri-build.log | tail -8 | while IFS= read -r line; do
               echo "::error::${line//%/%25}"
             done
             exit 1
           fi
-          bundle="target/${{ matrix.target }}/release/bundle"
-          case "${{ runner.os }}" in
-            Linux) ls "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm ;;
-            macOS) ls "$bundle"/dmg/*.dmg ;;
-            Windows) ls "$bundle"/nsis/*-setup.exe ;;
-          esac
+          bundle="target/${{ env.TARGET }}/release/bundle"
+          ls "$bundle"/dmg/*.dmg
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: ${{ matrix.artifact_name }}
+          name: traffic-monitor-macos-arm64
           path: |
-            build/app/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            build/app/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe
-            build/app/target/${{ matrix.target }}/release/bundle/deb/*.deb
-            build/app/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            build/app/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
           if-no-files-found: error
 
       - name: Publish to GitHub Release (on tag push)
@@ -133,9 +99,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            build/app/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            build/app/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe
-            build/app/target/${{ matrix.target }}/release/bundle/deb/*.deb
-            build/app/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
+            build/app/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
