@@ -151,6 +151,11 @@ def rebrand_app(repo: Path):
     cfg = json.loads(p.read_text(encoding="utf-8"))
     cfg["identifier"] = "com.trafficmonitor.app"
     cfg["productName"] = "流量监控"
+    # Tauri signs the embedded cores and seals the app before creating the DMG.
+    # The upstream sandbox inheritance and app group do not belong to this app.
+    macos = cfg["bundle"]["macOS"]
+    macos["signingIdentity"] = "-"
+    macos.pop("entitlements", None)
     p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     p = repo / "src-tauri/tauri.macos.debug.conf.json"

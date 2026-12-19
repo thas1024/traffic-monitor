@@ -69,22 +69,19 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run prebuild ${{ env.TARGET }}
 
-      - name: Build Tauri Installers
-        working-directory: build/app
+      - name: Sign app and verify macOS ARM64 installer
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'
         shell: bash
         run: |
           set -eo pipefail
-          if ! pnpm exec tauri build --target "${{ env.TARGET }}" 2>&1 | tee tauri-build.log; then
+          if ! bash scripts/build_macos.sh 2>&1 | tee tauri-build.log; then
             # Surface compiler and bundler errors in the job annotations too.
             grep -iE '^(error|failed to)|^ +error ' tauri-build.log | tail -8 | while IFS= read -r line; do
               echo "::error::${line//%/%25}"
             done
             exit 1
           fi
-          bundle="target/${{ env.TARGET }}/release/bundle"
-          ls "$bundle"/dmg/*.dmg
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v6
@@ -92,6 +89,7 @@ jobs:
           name: traffic-monitor-macos-arm64
           path: |
             build/app/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
+            build/app/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg.sha256
           if-no-files-found: error
 
       - name: Publish to GitHub Release (on tag push)
@@ -100,5 +98,6 @@ jobs:
         with:
           files: |
             build/app/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
+            build/app/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
