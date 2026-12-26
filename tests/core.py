@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 HOST = '127.0.0.1'
 DATA = bytes(range(256)) * 1024
@@ -142,15 +143,26 @@ def dns_test(port, tcp):
 
 
 @contextlib.contextmanager
-def running(cmd, ctl, ipc, logfile):
+def running(cmd, ctl, ipc, logfile, mixed, origin):
     with logfile.open('a') as log:
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
         try:
+            # Listeners can be up while the tunnel is still loading providers.
+            start = time.monotonic()
+            failed_probes = 0
             for _ in range(150):
                 check(proc.poll() is None, 'core stopped during startup')
                 try:
                     if ipc.exists() and api(ctl, '/version')['meta'] and api(ctl, '/configs')['mixed-port']:
-                        break
+                        try:
+                            proxy(mixed,origin)
+                        except (OSError, RuntimeError) as error:
+                            failed_probes += 1
+                            if failed_probes == 1:
+                                print(f'::notice::First preflight failed during startup: {error}')
+                        else:
+                            print(f'::notice::Ready after {time.monotonic()-start:.3f}s, failed probes={failed_probes}')
+                            break
                 except OSError:
                     pass
                 time.sleep(.1)
@@ -191,9 +203,9 @@ def exercise(exe, root, origin, echo):
         conf.write_text(json.dumps(sample))
         result = subprocess.run(cmd+['-t'],capture_output=True,text=True,timeout=15)
         check((result.returncode == 0)==valid, result.stdout+result.stderr)
-    print('PASS version, invalid config, TUN config parse, valid config', flush=True)
+    print('::notice::PASS version, invalid config, TUN config parse, valid config', flush=True)
     log = root/'run.log'
-    with running(cmd,ctl,ipc,log):
+    with running(cmd,ctl,ipc,log,mixed,origin):
         api(ctl,'/version',auth=False,status=401)
         check(api(ctl,'/')['hello']=='traffic-monitor-core','identity')
         for endpoint in (ctl,ipc):
@@ -201,7 +213,7 @@ def exercise(exe, root, origin, echo):
             check(api(endpoint,'/configs')['mixed-port']==mixed,'mixed port')
             check(api(endpoint,'/rules')['rules'][0]['proxy']=='Test','rule API')
             check(api(endpoint,'/proxies')['proxies']['Test']['now']=='DIRECT','group API')
-        print('PASS TCP auth and Unix socket, configs, proxies, rules', flush=True)
+        print('::notice::PASS TCP auth and Unix socket, configs, proxies, rules', flush=True)
         proxy(http,origin)
         proxy(mixed,origin,tunnel=True)
         for port in (socksport,mixed):
@@ -218,7 +230,7 @@ def exercise(exe, root, origin, echo):
                     packet = b'\0\0\0\1'+socket.inet_aton(HOST)+struct.pack('!H',echo)+msg
                     udp.sendto(packet,(HOST,relay))
                     check(udp.recv(2048)==packet,'SOCKS UDP echo')
-        print('PASS HTTP, CONNECT, SOCKS5 TCP/UDP and mixed listeners', flush=True)
+        print('::notice::PASS HTTP, CONNECT, SOCKS5 TCP/UDP and mixed listeners', flush=True)
         for tcp in (False,True):
             dns_test(dns,tcp)
         check('up' in api(ipc,'/traffic') and 'inuse' in api(ipc,'/memory'),'telemetry')
@@ -233,14 +245,14 @@ def exercise(exe, root, origin, echo):
         proxy(mixed,origin)
         api(ipc,'/configs?force=true','PUT',{'path':str(conf)},204)
         check(api(ipc,'/configs')['mode'].lower()=='rule','reload')
-        print('PASS DNS TCP/UDP, telemetry, route switch, invalid and valid reload', flush=True)
+        print('::notice::PASS DNS TCP/UDP, telemetry, route switch, invalid and valid reload', flush=True)
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(lambda _: proxy(mixed,origin), range(64)))
         check(api(ipc,'/connections')['downloadTotal']>=64*len(DATA),'download accounting')
-        print('PASS 64 concurrent-batch HTTP transfers (16 MiB), accounting',flush=True)
-    with running(cmd,ctl,ipc,log):
+        print('::notice::PASS 64 concurrent-batch HTTP transfers (16 MiB), accounting',flush=True)
+    with running(cmd,ctl,ipc,log,mixed,origin):
         proxy(mixed,origin)
-    print('PASS graceful shutdown, restart with same ports and socket', flush=True)
+    print('::notice::PASS graceful shutdown, restart with same ports and socket', flush=True)
 
 
 if __name__ == '__main__':
@@ -252,7 +264,8 @@ if __name__ == '__main__':
                 try:
                     exercise(str(Path(exe).resolve()),Path(tmp),origin,echo)
                 except Exception as exc:
-                    print(f'::error::{type(exc).__name__}: {str(exc)[:250].replace(SECRET,"***")}')
+                    frames=','.join(f'{f.name}:{f.lineno}' for f in traceback.extract_tb(exc.__traceback__))
+                    print(f'::error::{frames} {type(exc).__name__}: {str(exc)[:250].replace(SECRET,"***")}')
                     log=Path(tmp)/'run.log'
                     if log.exists():
                         print(log.read_text()[-1800:].replace(SECRET,'***'),file=sys.stderr)
