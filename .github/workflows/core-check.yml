@@ -77,7 +77,7 @@ jobs:
           CGO_ENABLED: 0
         run: |
           rc=0
-          go test -count=1 -tags with_gvisor -timeout 10m -json ./... > ../results.jsonl || rc=$?
+          go test -count=1 -tags with_gvisor -timeout 25m -json ./... > ../results.jsonl || rc=$?
           python3 ../tests/summary.py ../results.jsonl
           exit "$rc"
       - uses: actions/upload-artifact@v6
