@@ -41,6 +41,9 @@ jobs:
       - name: Test alpha core
         if: always() && steps.verify.outcome == 'success'
         run: python3 tests/core.py "$BIN/traffic-monitor-core-alpha"
+      - name: Exercise HTTPS and UDP between both packaged cores
+        if: always() && steps.verify.outcome == 'success'
+        run: python3 -B tests/pair.py "$BIN/traffic-monitor-core" "$BIN/traffic-monitor-core-alpha"
       - name: Check utun lifecycle without auto-routing or DNS changes
         if: always() && steps.verify.outcome == 'success'
         run: sudo -n /usr/bin/python3 tests/core_tun.py "$BIN/traffic-monitor-core"
